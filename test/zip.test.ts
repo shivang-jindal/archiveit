@@ -37,6 +37,31 @@ test('writeZip produces a readable central directory', async (t) => {
   assert.equal(metas[1]!.crc, crc32(Buffer.from('hello world')));
 });
 
+test('a failed create keeps the previous archive', async (t) => {
+  const dir = makeTempDir(t);
+  const archive = path.join(dir, 'keep.zip');
+  fs.writeFileSync(archive, 'previous archive');
+  async function* failing() {
+    yield { name: 'a.txt', kind: 'file' as const, data: Buffer.from('a') };
+    throw new Error('source vanished');
+  }
+  await assert.rejects(createZipFile(failing(), archive), /source vanished/);
+  assert.equal(fs.readFileSync(archive, 'utf8'), 'previous archive');
+  assert.deepEqual(fs.readdirSync(dir), ['keep.zip']);
+});
+
+test('readZipDirectory rejects a truncated central directory entry', async (t) => {
+  const dir = makeTempDir(t);
+  const archive = path.join(dir, 'truncated.zip');
+  await createZipFile([{ name: 'a.txt', kind: 'file', data: Buffer.from('a') }], archive);
+  const bytes = fs.readFileSync(archive);
+  const eocd = bytes.length - 22;
+  const centralOffset = bytes.readUInt32LE(eocd + 16);
+  bytes.writeUInt16LE(0xffff, centralOffset + 30); // extra field length
+  fs.writeFileSync(archive, bytes);
+  assert.throws(() => readZipDirectory(archive), /truncated central directory/);
+});
+
 test('compressible data is deflated, incompressible data is stored', async (t) => {
   const dir = makeTempDir(t);
   const archive = path.join(dir, 'methods.zip');

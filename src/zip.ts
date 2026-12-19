@@ -196,17 +196,22 @@ export async function createZipFile(
   entries: AsyncIterable<ZipEntryInput> | Iterable<ZipEntryInput>,
   outPath: string,
 ): Promise<ZipWriteResult> {
-  const fd = fs.openSync(outPath, 'w');
-  let ok = false;
+  const tempPath = `${outPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const outputFd = fs.openSync(tempPath, 'w');
+  let fd: number | null = outputFd;
+  let committed = false;
   try {
     const result = await writeZip(entries, (chunk) => {
-      fs.writeSync(fd, chunk);
+      fs.writeSync(outputFd, chunk);
     });
-    ok = true;
+    fs.closeSync(outputFd);
+    fd = null;
+    fs.renameSync(tempPath, outPath);
+    committed = true;
     return result;
   } finally {
-    fs.closeSync(fd);
-    if (!ok) fs.rmSync(outPath, { force: true });
+    if (fd !== null) fs.closeSync(fd);
+    if (!committed) fs.rmSync(tempPath, { force: true });
   }
 }
 
@@ -306,8 +311,8 @@ export function readZipDirectory(archivePath: string): ZipEntryMeta[] {
       const commentLength = directory.readUInt16LE(pos + 32);
       const externalAttributes = directory.readUInt32LE(pos + 38);
       const localOffset = directory.readUInt32LE(pos + 42);
-      if (pos + 46 + nameLength > directory.length) {
-        throw new ArchiveError(`${archivePath}: corrupt zip (truncated entry name)`);
+      if (pos + 46 + nameLength + extraLength + commentLength > directory.length) {
+        throw new ArchiveError(`${archivePath}: corrupt zip (truncated central directory)`);
       }
       const name = directory.toString('utf8', pos + 46, pos + 46 + nameLength);
       pos += 46 + nameLength + extraLength + commentLength;
