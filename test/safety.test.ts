@@ -30,6 +30,13 @@ test('absolute paths are rejected', () => {
   assert.throws(() => assertSafeEntryName('\\\\server\\share\\evil'), ArchiveError);
 });
 
+test('Windows device names, ADS and trailing dots are rejected on win32', () => {
+  for (const name of ['dir/CON.txt', 'dir/file.txt:evil', 'dir/name.', 'dir/name ', 'dir/LPT1']) {
+    assert.throws(() => assertSafeEntryName(name, 'win32'), ArchiveError, name);
+  }
+  assert.equal(assertSafeEntryName('dir/name.', 'linux'), 'dir/name.');
+});
+
 test('NUL bytes and empty names are rejected', () => {
   assert.throws(() => assertSafeEntryName('a\0b'), ArchiveError);
   assert.throws(() => assertSafeEntryName(''), ArchiveError);

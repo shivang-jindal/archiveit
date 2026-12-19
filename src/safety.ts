@@ -7,7 +7,7 @@ import { ArchiveError } from './errors.ts';
  * no empty or "." segments). Rejects absolute paths, drive letters, NUL bytes
  * and any ".." segment.
  */
-export function assertSafeEntryName(raw: string): string {
+export function assertSafeEntryName(raw: string, platform: string = process.platform): string {
   if (raw.includes('\0')) {
     throw new ArchiveError(`unsafe archive entry (NUL byte in name): ${JSON.stringify(raw)}`);
   }
@@ -23,6 +23,19 @@ export function assertSafeEntryName(raw: string): string {
     // Windows strips trailing dots and spaces, so ".. " is still "..".
     if (part === '..' || part.replace(/[. ]+$/, '') === '..') {
       throw new ArchiveError(`unsafe archive entry (path traversal): ${raw}`);
+    }
+  }
+  if (platform === 'win32') {
+    for (const part of parts) {
+      // Colons create alternate data streams; trailing dots/spaces are
+      // stripped by Windows; device names open a device instead of a file.
+      if (/[<>:"|?*]/.test(part) || /[. ]$/.test(part)) {
+        throw new ArchiveError(`unsafe archive entry (invalid Windows path component "${part}"): ${raw}`);
+      }
+      const device = part.split('.')[0]!.toUpperCase();
+      if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(device)) {
+        throw new ArchiveError(`unsafe archive entry (reserved Windows device name "${part}"): ${raw}`);
+      }
     }
   }
   return parts.join('/');
