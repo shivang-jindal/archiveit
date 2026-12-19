@@ -46,5 +46,8 @@ test('symlink targets must stay inside', () => {
   assert.doesNotThrow(() => assertSafeSymlinkTarget(root, 'dir/link', '../inside.txt'));
   assert.throws(() => assertSafeSymlinkTarget(root, 'link', '../../outside.txt'), ArchiveError);
   assert.throws(() => assertSafeSymlinkTarget(root, 'link', '/etc/passwd'), ArchiveError);
-  assert.throws(() => assertSafeSymlinkTarget(root, 'link', 'C:\\Windows\\System32'), ArchiveError);
+  if (process.platform === 'win32') {
+    // A drive path is only absolute on Windows; on POSIX it is a weird relative name.
+    assert.throws(() => assertSafeSymlinkTarget(root, 'link', 'C:\\Windows\\System32'), ArchiveError);
+  }
 });
