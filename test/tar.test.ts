@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { createTarHeader, extractTarGz, parseTar } from '../src/tar.ts';
+import { createTarGz, createTarHeader, extractTarGz, parseTar, verifyTarGz } from '../src/tar.ts';
+import type { TarCreateEntry } from '../src/tar.ts';
 import { ArchiveError } from '../src/errors.ts';
 import { buildTar, makeTempDir } from './helpers.ts';
 
@@ -31,6 +32,34 @@ test('long names are split into the ustar prefix field and parse back', async ()
     if (event.type === 'entry') names.push(event.header.name);
   }
   assert.deepEqual(names, [longName]);
+});
+
+test('a failed create keeps the previous tar.gz', async (t) => {
+  const dir = makeTempDir(t);
+  const archive = path.join(dir, 'keep.tar.gz');
+  fs.writeFileSync(archive, 'previous archive');
+  async function* failing(): AsyncGenerator<TarCreateEntry> {
+    yield { name: 'd', kind: 'dir', size: 0, mtime: new Date(0), mode: 0o755, absolutePath: dir };
+    throw new Error('source vanished');
+  }
+  await assert.rejects(createTarGz(failing(), archive), /source vanished/);
+  assert.equal(fs.readFileSync(archive, 'utf8'), 'previous archive');
+  assert.deepEqual(fs.readdirSync(dir), ['keep.tar.gz']);
+});
+
+test('verifyTarGz reads the whole archive', async (t) => {
+  const dir = makeTempDir(t);
+  const archive = path.join(dir, 'a.tar.gz');
+  fs.writeFileSync(
+    archive,
+    zlib.gzipSync(
+      buildTar([
+        { header: { name: 'a.txt', kind: 'file', size: 5, mtime: new Date(0) }, data: Buffer.from('hello') },
+        { header: { name: 'empty', kind: 'dir', mtime: new Date(0) } },
+      ]),
+    ),
+  );
+  assert.deepEqual(await verifyTarGz(archive), { entries: 2, totalSize: 5 });
 });
 
 test('parseTar returns entries with their data', async () => {

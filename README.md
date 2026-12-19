@@ -28,7 +28,7 @@ alias archiveit="node /path/to/archiveit/src/cli.ts"
 archiveit create <archive.zip|archive.tar.gz> <src> [--exclude <glob>]...
 archiveit list <archive.zip|archive.tar.gz>
 archiveit extract <archive.zip|archive.tar.gz> --out <dir> [--force]
-archiveit verify <archive.zip>
+archiveit verify <archive.zip|archive.tar.gz>
 ```
 
 ### Create
@@ -38,7 +38,7 @@ archiveit create backup.zip ./src --exclude "*.log"
 archiveit create backup.tar.gz ./src
 ```
 
-The format follows the output extension (`.zip`, `.tar.gz` or `.tgz`). Entries keep the source's base name, so `create out.zip project/` stores `project/...` and extracting recreates `project/`. Directories are archived as directory entries (empty folders survive), files are deflated when that saves space and stored when it does not, and zip entry names are written as UTF-8.
+The format follows the output extension (`.zip`, `.tar.gz` or `.tgz`). Entries keep the source's base name, so `create out.zip project/` stores `project/...` and extracting recreates `project/`. Directories are archived as directory entries (empty folders survive), files are deflated when that saves space and stored when it does not, and zip entry names are written as UTF-8. A failed create leaves any existing archive at that path untouched.
 
 `--exclude` takes a glob (`*`, `**`, `?`). A pattern without `/` matches any path segment - `*.log` excludes `a/b/error.log` too; a pattern with `/` matches the whole entry path. Repeat the flag for several patterns.
 
@@ -75,7 +75,7 @@ archiveit extract backup.zip --out ./restored
 archiveit verify demo.zip
 ```
 
-Inflates every entry and compares its CRC-32 and size with the central directory. Corrupt entries are printed and the exit code is 1:
+For zip, inflates every entry and compares its CRC-32 and size with the central directory. For tar.gz, decompresses the whole stream, validates every tar header and data length, and lets gzip check its own CRC. Corrupt zip entries are printed and the exit code is 1:
 
 ```
 CORRUPT src/hello.txt: CRC mismatch (expected 0x66688882, got 0x6668887d)
@@ -97,6 +97,7 @@ Extraction validates every entry before writing anything, and refuses:
 - absolute paths (`/etc/passwd`, `C:\Windows\...`, UNC paths)
 - `..` traversal (`../evil`, `a/../../evil`), including backslash-separated variants
 - symlinks whose target resolves outside the output directory
+- on Windows: alternate-data-stream colons, reserved device names (`CON`, `NUL`, `COM1`, ...) and components with trailing dots or spaces
 
 Directory creation never walks through a symlink planted by the archive, and a file that fails its CRC check is deleted rather than left half-written.
 
@@ -106,7 +107,7 @@ Directory creation never walks through a symlink planted by the archive, and a f
 - No zip64: archives or entries over 4 GiB, or more than 65535 entries, are refused with an error.
 - No encryption or passwords.
 - Tar side is plain ustar: no pax or GNU long-name headers, paths up to 255 bytes, files up to 8 GiB.
-- `verify` works on zip only; gzip already checks its own CRC while extracting.
+- `verify` checks zip entry CRCs and fully decompresses tar.gz; it does not repair either format.
 - Symlinks are skipped (never followed) when creating an archive.
 - Zip creation holds one file at a time in memory, so the largest single file has to fit in RAM.
 - No zip-bomb quotas: extracting a hostile archive can fill the disk.
@@ -132,7 +133,7 @@ test/           node:test suites and fixtures
 node --test "test/*.test.ts"
 ```
 
-54 tests cover header formats, CRC math, glob matching, path safety, corrupt-archive handling and full create -> list -> extract -> hash round trips (unicode names, empty files, nested and empty directories, multi-megabyte files) for both formats. The written archives were also checked against PowerShell's `Expand-Archive` and bsdtar.
+59 tests cover header formats, CRC math, glob matching, path safety, corrupt-archive handling, failed-create rollback and full create -> list -> extract -> hash round trips (unicode names, empty files, nested and empty directories, multi-megabyte files) for both formats. The written archives were also checked against PowerShell's `Expand-Archive` and bsdtar.
 
 ## License
 

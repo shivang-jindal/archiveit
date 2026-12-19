@@ -17,6 +17,7 @@ import {
   createTarGz,
   extractTarGz,
   listTarGz,
+  verifyTarGz,
   type TarCreateEntry,
   type TarListResult,
 } from './tar.ts';
@@ -29,7 +30,7 @@ Usage:
   archiveit create <archive.zip|archive.tar.gz> <src> [--exclude <glob>]...
   archiveit list <archive.zip|archive.tar.gz>
   archiveit extract <archive.zip|archive.tar.gz> --out <dir> [--force]
-  archiveit verify <archive.zip>
+  archiveit verify <archive.zip|archive.tar.gz>
   archiveit --help | --version
 
 Commands:
@@ -40,7 +41,7 @@ Commands:
   extract   Extract into --out (required). Refuses absolute paths, ".."
             traversal and symlinks that escape the output directory. Existing
             files are refused unless --force is given.
-  verify    Check the CRC of every entry in a zip (exit 1 when corrupt).
+  verify    Check every entry in a zip (CRC) or fully decompress a tar.gz.
 
 Options:
   --exclude <glob>  Skip entries matching a glob (*, ** and ? are supported;
@@ -176,7 +177,10 @@ async function createCommand(positionals: string[], options: Options, io: CliIo)
     onSkip: (name: string, reason: string) => io.stderr(`archiveit: skipped ${reason}: ${name}\n`),
   };
 
-  const isOutput = (absolutePath: string): boolean => path.resolve(absolutePath) === archivePath;
+  const isOutput = (absolutePath: string): boolean => {
+    const resolved = path.resolve(absolutePath);
+    return resolved === archivePath || resolved.startsWith(`${archivePath}.tmp-`);
+  };
 
   if (isZip) {
     async function* entries(): AsyncGenerator<ZipEntryInput> {
@@ -252,13 +256,17 @@ async function extractCommand(positionals: string[], options: Options, io: CliIo
 
 async function verifyCommand(positionals: string[], io: CliIo): Promise<number> {
   if (positionals.length !== 1) {
-    throw new UsageError('usage: archiveit verify <archive.zip>');
+    throw new UsageError('usage: archiveit verify <archive.zip|archive.tar.gz>');
   }
   const archiveArg = positionals[0]!;
   const archivePath = path.resolve(io.cwd, archiveArg);
   const format = detectArchiveFormat(archivePath, archiveArg);
-  if (format !== 'zip') {
-    throw new UsageError('verify supports zip archives only (gzip already checks its own CRC on extract)');
+  if (format === 'tar.gz') {
+    const result = await verifyTarGz(archivePath);
+    io.stdout(
+      `OK: ${count(result.entries, 'entry', 'entries')} verified in ${archiveArg} (${formatBytes(result.totalSize)} uncompressed)\n`,
+    );
+    return 0;
   }
   const result = await verifyZip(archivePath);
   for (const issue of result.issues) {

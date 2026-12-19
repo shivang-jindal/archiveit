@@ -57,14 +57,14 @@ test('create refuses an unknown archive extension', async (t) => {
   assert.match(result.stderr, /must end with/);
 });
 
-test('verify refuses tar.gz input with a usage error', async (t) => {
+test('verify accepts tar.gz input', async (t) => {
   const dir = makeTempDir(t);
   writeFile(dir, 'a.txt', 'a');
   const archive = path.join(dir, 'a.tar.gz');
   assert.equal((await runCli(['create', archive, path.join(dir, 'a.txt')], dir)).code, 0);
   const result = await runCli(['verify', archive], dir);
-  assert.equal(result.code, 2);
-  assert.match(result.stderr, /zip archives only/);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /OK: .* verified/);
 });
 
 test('list on a missing archive exits 1', async (t) => {

@@ -275,8 +275,9 @@ export async function createTarGz(
   entries: AsyncIterable<TarCreateEntry>,
   outPath: string,
 ): Promise<TarCreateResult> {
+  const tempPath = `${outPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const gzip = zlib.createGzip();
-  const out = fs.createWriteStream(outPath);
+  const out = fs.createWriteStream(tempPath);
   const drained = finished(out);
   gzip.pipe(out);
   let count = 0;
@@ -314,14 +315,16 @@ export async function createTarGz(
     await writeChunk(gzip, Buffer.alloc(BLOCK * 2));
     gzip.end();
     await drained;
+    const compressedSize = fs.statSync(tempPath).size;
+    fs.renameSync(tempPath, outPath);
+    return { entries: count, totalSize, compressedSize };
   } catch (error) {
     gzip.destroy();
     out.destroy();
     await drained.catch(() => {});
-    fs.rmSync(outPath, { force: true });
+    fs.rmSync(tempPath, { force: true });
     throw error;
   }
-  return { entries: count, totalSize, compressedSize: fs.statSync(outPath).size };
 }
 
 // ---------------------------------------------------------------------------
@@ -375,6 +378,25 @@ export function listTarGz(archivePath: string): Promise<TarListResult> {
       }
     }
     return { entries, totalSize, compressedSize: fs.statSync(archivePath).size };
+  });
+}
+
+export interface TarVerifyResult {
+  entries: number;
+  totalSize: number;
+}
+
+/** Decompress the whole tar.gz and validate every header, data length and gzip CRC. */
+export function verifyTarGz(archivePath: string): Promise<TarVerifyResult> {
+  return withArchiveContext(archivePath, async () => {
+    let entries = 0;
+    let totalSize = 0;
+    for await (const event of parseTar(openTarGz(archivePath))) {
+      if (event.type !== 'entry') continue;
+      entries++;
+      totalSize += event.header.size;
+    }
+    return { entries, totalSize };
   });
 }
 
