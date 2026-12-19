@@ -1,0 +1,40 @@
+{
+  "name": "archiveit",
+  "version": "0.1.0",
+  "description": "Zero-dependency zip and tar.gz archiver: create, list, extract and verify from one Node 24 CLI.",
+  "type": "module",
+  "bin": {
+    "archiveit": "src/cli.ts"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "start": "node src/cli.ts"
+  },
+  "keywords": [
+    "zip",
+    "tar",
+    "gzip",
+    "archive",
+    "cli",
+    "zero-dependency"
+  ],
+  "author": "Shivang Jindal",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shivang-jindal/archiveit.git"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
