@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ArchiveError, UsageError } from './errors.ts';
+import { completionScript, SHELLS, type Shell } from './completions.ts';
 import { createExcluder } from './glob.ts';
 import { walk } from './walk.ts';
 import {
@@ -28,26 +29,30 @@ const HELP = `archiveit ${VERSION} - zero-dependency zip and tar.gz archiver
 
 Usage:
   archiveit create <archive.zip|archive.tar.gz> <src> [--exclude <glob>]...
-  archiveit list <archive.zip|archive.tar.gz>
+  archiveit list <archive.zip|archive.tar.gz> [--json]
   archiveit extract <archive.zip|archive.tar.gz> --out <dir> [--force]
   archiveit verify <archive.zip|archive.tar.gz>
+  archiveit completions <bash|zsh|fish|pwsh>
   archiveit --help | --version
 
 Commands:
   create    Archive a file or directory. The format follows the output
             extension (.zip, .tar.gz or .tgz). Entries keep the source's base
             name, so extracting recreates the source folder.
-  list      Show entries with sizes and compression ratios.
+  list      Show entries with sizes and compression ratios (--json for a
+            machine-readable manifest).
   extract   Extract into --out (required). Refuses absolute paths, ".."
             traversal and symlinks that escape the output directory. Existing
             files are refused unless --force is given.
   verify    Check every entry in a zip (CRC) or fully decompress a tar.gz.
+  completions  Print a shell completion script.
 
 Options:
   --exclude <glob>  Skip entries matching a glob (*, ** and ? are supported;
                     a pattern without "/" matches any path segment). Repeatable.
   --out <dir>       Output directory for extract.
   --force           Overwrite existing files when extracting.
+  --json            Print the list manifest as JSON.
   -h, --help        Show this help.
   -v, --version     Show the version.
 
@@ -55,8 +60,10 @@ Examples:
   archiveit create backup.zip ./src --exclude "*.log"
   archiveit create backup.tar.gz ./src
   archiveit list backup.zip
+  archiveit list backup.zip --json
   archiveit extract backup.zip --out ./restored
   archiveit verify backup.zip
+  archiveit completions bash > /etc/bash_completion.d/archiveit
 `;
 
 export interface CliIo {
@@ -91,6 +98,7 @@ interface Options {
   excludes: string[];
   out?: string;
   force: boolean;
+  json: boolean;
 }
 
 function requireExistingFile(filePath: string, label: string): void {
@@ -146,6 +154,51 @@ function printTarListing(result: TarListResult, io: CliIo): void {
       `${formatBytes(result.compressedSize)} on disk (${savedPercent(result.totalSize, result.compressedSize)}% saved)`,
   );
   io.stdout(`${lines.join('\n')}\n`);
+}
+
+/** Machine-readable manifest for a zip listing. */
+function zipManifest(archive: string, entries: ZipEntryMeta[]) {
+  const totalSize = entries.reduce((sum, entry) => sum + entry.size, 0);
+  const packedSize = entries.reduce((sum, entry) => sum + entry.compressedSize, 0);
+  return {
+    archive,
+    format: 'zip',
+    entries: entries.map((entry) => ({
+      name: entry.name,
+      type: entry.isDir ? 'dir' : entry.isSymlink ? 'symlink' : 'file',
+      size: entry.size,
+      packedSize: entry.compressedSize,
+      method: entry.method === 8 ? 'deflate' : entry.method === 0 ? 'store' : `method-${entry.method}`,
+      modified: entry.mtime.toISOString(),
+    })),
+    summary: {
+      entries: entries.length,
+      totalSize,
+      packedSize,
+      savedPercent: savedPercent(totalSize, packedSize),
+    },
+  };
+}
+
+/** Machine-readable manifest for a tar.gz listing. */
+function tarManifest(archive: string, result: TarListResult) {
+  return {
+    archive,
+    format: 'tar.gz',
+    entries: result.entries.map((entry) => ({
+      name: entry.name,
+      type: entry.kind,
+      size: entry.size,
+      modified: entry.mtime.toISOString(),
+      ...(entry.linkname === '' ? {} : { link: entry.linkname }),
+    })),
+    summary: {
+      entries: result.entries.length,
+      totalSize: result.totalSize,
+      archiveSize: result.compressedSize,
+      savedPercent: savedPercent(result.totalSize, result.compressedSize),
+    },
+  };
 }
 
 async function createCommand(positionals: string[], options: Options, io: CliIo): Promise<number> {
@@ -293,7 +346,7 @@ async function dispatch(argv: readonly string[], io: CliIo): Promise<number> {
   }
   const command = args.shift()!;
   const positionals: string[] = [];
-  const options: Options = { excludes: [], force: false };
+  const options: Options = { excludes: [], force: false, json: false };
   while (args.length > 0) {
     const arg = args.shift()!;
     if (arg === '--exclude') {
@@ -306,11 +359,16 @@ async function dispatch(argv: readonly string[], io: CliIo): Promise<number> {
       options.out = value;
     } else if (arg === '--force') {
       options.force = true;
+    } else if (arg === '--json') {
+      options.json = true;
     } else if (arg.startsWith('-') && arg !== '-') {
       throw new UsageError(`unknown option "${arg}"`);
     } else {
       positionals.push(arg);
     }
+  }
+  if (options.json && command !== 'list') {
+    throw new UsageError('--json is only available for list');
   }
 
   switch (command) {
@@ -324,16 +382,31 @@ async function dispatch(argv: readonly string[], io: CliIo): Promise<number> {
       const archivePath = path.resolve(io.cwd, archiveArg);
       const format = detectArchiveFormat(archivePath, archiveArg);
       if (format === 'zip') {
-        printZipListing(readZipDirectory(archivePath), io);
+        const entries = readZipDirectory(archivePath);
+        if (options.json) io.stdout(`${JSON.stringify(zipManifest(archiveArg, entries), null, 2)}\n`);
+        else printZipListing(entries, io);
         return 0;
       }
-      printTarListing(await listTarGz(archivePath), io);
+      const tarResult = await listTarGz(archivePath);
+      if (options.json) io.stdout(`${JSON.stringify(tarManifest(archiveArg, tarResult), null, 2)}\n`);
+      else printTarListing(tarResult, io);
       return 0;
     }
     case 'extract':
       return extractCommand(positionals, options, io);
     case 'verify':
       return verifyCommand(positionals, io);
+    case 'completions': {
+      if (positionals.length !== 1) {
+        throw new UsageError(`usage: archiveit completions <${SHELLS.join('|')}>`);
+      }
+      const shell = positionals[0]!;
+      if (!(SHELLS as readonly string[]).includes(shell)) {
+        throw new UsageError(`unknown shell "${shell}": expected one of ${SHELLS.join(', ')}`);
+      }
+      io.stdout(completionScript(shell as Shell));
+      return 0;
+    }
     default:
       throw new UsageError(`unknown command "${command}"`);
   }

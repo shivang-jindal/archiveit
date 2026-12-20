@@ -81,3 +81,81 @@ test('list rejects a file that is not an archive', async (t) => {
   assert.equal(result.code, 1);
   assert.match(result.stderr, /unrecognised archive format/);
 });
+
+test('list --json emits a zip manifest', async (t) => {
+  const dir = makeTempDir(t);
+  writeFile(dir, 'src/hello.txt', 'hello');
+  const archive = path.join(dir, 'demo.zip');
+  assert.equal((await runCli(['create', archive, path.join(dir, 'src')], dir)).code, 0);
+  const result = await runCli(['list', archive, '--json'], dir);
+  assert.equal(result.code, 0, result.stderr);
+  const manifest = JSON.parse(result.stdout);
+  assert.equal(manifest.archive, archive);
+  assert.equal(manifest.format, 'zip');
+  const file = manifest.entries.find((entry: { name: string }) => entry.name === 'src/hello.txt');
+  assert.equal(file.type, 'file');
+  assert.equal(file.size, 5);
+  assert.equal(file.method, 'store');
+  assert.equal(manifest.summary.totalSize, 5);
+  assert.equal(manifest.summary.entries, manifest.entries.length);
+  assert.match(result.stdout, /^\{\n {2}"archive"/);
+});
+
+test('list --json emits a tar.gz manifest', async (t) => {
+  const dir = makeTempDir(t);
+  writeFile(dir, 'src/hello.txt', 'hello');
+  const archive = path.join(dir, 'demo.tar.gz');
+  assert.equal((await runCli(['create', archive, path.join(dir, 'src')], dir)).code, 0);
+  const result = await runCli(['list', archive, '--json'], dir);
+  assert.equal(result.code, 0, result.stderr);
+  const manifest = JSON.parse(result.stdout);
+  assert.equal(manifest.format, 'tar.gz');
+  const file = manifest.entries.find((entry: { name: string }) => entry.name === 'src/hello.txt');
+  assert.equal(file.type, 'file');
+  assert.equal(file.size, 5);
+  assert.equal(manifest.summary.totalSize, 5);
+  assert.ok(manifest.summary.archiveSize > 0);
+});
+
+test('list --json keeps the exit code for a missing archive', async (t) => {
+  const dir = makeTempDir(t);
+  const result = await runCli(['list', path.join(dir, 'missing.zip'), '--json'], dir);
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /archive not found/);
+});
+
+test('--json on other commands is a usage error', async (t) => {
+  const dir = makeTempDir(t);
+  writeFile(dir, 'a.txt', 'a');
+  const archive = path.join(dir, 'a.zip');
+  assert.equal((await runCli(['create', archive, path.join(dir, 'a.txt')], dir)).code, 0);
+  const result = await runCli(['verify', archive, '--json'], dir);
+  assert.equal(result.code, 2);
+  assert.match(result.stderr, /--json is only available for list/);
+});
+
+test('completions prints a script per shell', async (t) => {
+  const dir = makeTempDir(t);
+  for (const shell of ['bash', 'zsh', 'fish', 'pwsh']) {
+    const result = await runCli(['completions', shell], dir);
+    assert.equal(result.code, 0, shell);
+    assert.match(result.stdout, /archiveit/, shell);
+    for (const command of ['create', 'list', 'extract', 'verify']) {
+      assert.ok(result.stdout.includes(command), `${shell} mentions ${command}`);
+    }
+  }
+  const bad = await runCli(['completions', 'powershell'], dir);
+  assert.equal(bad.code, 2);
+  assert.match(bad.stderr, /unknown shell "powershell"/);
+  const missing = await runCli(['completions'], dir);
+  assert.equal(missing.code, 2);
+  assert.match(missing.stderr, /usage: archiveit completions/);
+});
+
+test('--help mentions completions and the JSON manifest', async (t) => {
+  const dir = makeTempDir(t);
+  const result = await runCli(['--help'], dir);
+  assert.match(result.stdout, /archiveit completions/);
+  assert.match(result.stdout, /--json/);
+});

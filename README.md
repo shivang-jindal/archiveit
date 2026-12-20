@@ -26,9 +26,10 @@ alias archiveit="node /path/to/archiveit/src/cli.ts"
 
 ```
 archiveit create <archive.zip|archive.tar.gz> <src> [--exclude <glob>]...
-archiveit list <archive.zip|archive.tar.gz>
+archiveit list <archive.zip|archive.tar.gz> [--json]
 archiveit extract <archive.zip|archive.tar.gz> --out <dir> [--force]
 archiveit verify <archive.zip|archive.tar.gz>
+archiveit completions <bash|zsh|fish|pwsh>
 ```
 
 ### Create
@@ -61,6 +62,22 @@ src/hello.txt        20 B  file
 2 entries, 20 B uncompressed, 200 B on disk (0% saved)
 ```
 
+`--json` prints the same data as a manifest for scripts:
+
+```json
+{
+  "archive": "demo.zip",
+  "format": "zip",
+  "entries": [
+    { "name": "src/", "type": "dir", "size": 0, "packedSize": 0, "method": "store", "modified": "2026-01-01T00:00:00.000Z" },
+    { "name": "src/hello.txt", "type": "file", "size": 20, "packedSize": 20, "method": "store", "modified": "2026-01-01T00:00:00.000Z" }
+  ],
+  "summary": { "entries": 2, "totalSize": 20, "packedSize": 20, "savedPercent": 0 }
+}
+```
+
+For `.tar.gz`, `format` is `"tar.gz"`, each entry has `name`, `type`, `size`, `modified` (and `link` for links), and the summary has `archiveSize` instead of `packedSize`.
+
 ### Extract
 
 ```sh
@@ -82,13 +99,24 @@ CORRUPT src/hello.txt: CRC mismatch (expected 0x66688882, got 0x6668887d)
 1 of 1 entry failed verification in demo.zip
 ```
 
+### Completions
+
+```sh
+archiveit completions bash > /etc/bash_completion.d/archiveit
+archiveit completions zsh  > "${fpath[1]}/_archiveit"
+archiveit completions fish > ~/.config/fish/completions/archiveit.fish
+archiveit completions pwsh | Out-String | Invoke-Expression   # or append to $PROFILE
+```
+
+The scripts complete commands, each command's options (including `--exclude` and `--out` values) and archive paths.
+
 ## Exit codes
 
 | code | meaning |
 | ---- | ------- |
 | 0 | success |
 | 1 | runtime failure or findings (corrupt archive, refused entry, missing source) |
-| 2 | usage error (unknown command or flag, missing `--out`) |
+| 2 | usage error (unknown command or flag, missing `--out`, `--json` outside `list`) |
 
 ## Safety
 
@@ -117,7 +145,8 @@ Directory creation never walks through a symlink planted by the archive, and a f
 ## Layout
 
 ```
-src/cli.ts      argument parsing, commands, output formatting
+src/cli.ts      argument parsing, commands, text and JSON output
+src/completions.ts  bash/zsh/fish/pwsh completion scripts
 src/zip.ts      zip writer (local headers + central directory + EOCD), reader, extract, verify
 src/tar.ts      ustar headers with checksums, streaming parser, tar.gz create/list/extract
 src/walk.ts     sorted, symlink-aware directory walk
@@ -133,7 +162,7 @@ test/           node:test suites and fixtures
 node --test "test/*.test.ts"
 ```
 
-59 tests cover header formats, CRC math, glob matching, path safety, corrupt-archive handling, failed-create rollback and full create -> list -> extract -> hash round trips (unicode names, empty files, nested and empty directories, multi-megabyte files) for both formats. The written archives were also checked against PowerShell's `Expand-Archive` and bsdtar.
+68 tests cover header formats, CRC math, glob matching, path safety, corrupt-archive handling, failed-create rollback and full create -> list -> extract -> hash round trips (unicode names, empty files, nested and empty directories, multi-megabyte files) for both formats, plus the JSON manifests and completion scripts. The written archives were also checked against PowerShell's `Expand-Archive` and bsdtar.
 
 ## License
 
